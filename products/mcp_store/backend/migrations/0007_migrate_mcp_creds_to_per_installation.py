@@ -1,23 +1,7 @@
 from django.db import migrations
 
-# The curated set of MCP servers we previously hard-coded in
-# `products/mcp_store/backend/models.py::RECOMMENDED_SERVERS`. We seed these
-# as inactive templates and re-point any matching installations at them; an
-# operator fills in real OAuth client credentials via Django admin and
-# flips `is_active=True` to open the template up for new installs.
+# The curated set of MCP servers we seed as inactive templates.
 CURATED_TEMPLATES = [
-    {
-        "name": "Attio",
-        "url": "https://mcp.attio.com/mcp",
-        "description": "Manage Attio CRM contacts, companies, and deals.",
-        "auth_type": "oauth",
-    },
-    {
-        "name": "Canva",
-        "url": "https://mcp.canva.com/mcp",
-        "description": "Create, edit, and manage Canva designs and assets.",
-        "auth_type": "oauth",
-    },
     {
         "name": "Atlassian",
         "url": "https://mcp.atlassian.com/v1/mcp",
@@ -25,21 +9,201 @@ CURATED_TEMPLATES = [
         "auth_type": "oauth",
     },
     {
-        "name": "Linear",
-        "url": "https://mcp.linear.app/mcp",
-        "description": "Manage Linear issues, projects, and teams.",
+        "name": "Box",
+        "url": "https://mcp.box.com",
+        "description": "Search and manage Box content with Box AI-powered Q&A and extraction.",
         "auth_type": "oauth",
     },
     {
-        "name": "Monday",
-        "url": "https://mcp.monday.com/mcp",
-        "description": "Manage Monday.com boards, items, and workflows.",
+        "name": "Browserbase",
+        "url": "https://mcp.browserbase.com/mcp",
+        "description": "Run cloud browser automation, screenshots, and page extraction.",
+        "auth_type": "api_key",
+    },
+    {
+        "name": "Cisco ThousandEyes",
+        "url": "https://api.thousandeyes.com/mcp",
+        "description": "Query ThousandEyes network intelligence and internet performance data.",
+        "auth_type": "api_key",
+    },
+    {
+        "name": "Circle",
+        "url": "https://api.circle.com/v1/codegen/mcp",
+        "description": "Build on Circle stablecoin, wallet, and payment infrastructure.",
+        "auth_type": "api_key",
+    },
+    {
+        "name": "Clerk",
+        "url": "https://mcp.clerk.com/mcp",
+        "description": "Retrieve Clerk authentication setup guides and SDK context.",
+        "auth_type": "api_key",
+    },
+    {
+        "name": "ClickHouse",
+        "url": "https://mcp.clickhouse.cloud/mcp",
+        "description": "Query ClickHouse Cloud databases, schemas, and analytics.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Cloudflare",
+        "url": "https://mcp.cloudflare.com/mcp",
+        "description": "Manage Cloudflare Workers, Durable Objects, and platform resources.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Context7",
+        "url": "https://mcp.context7.com/mcp",
+        "description": "Retrieve up-to-date developer documentation for libraries and frameworks.",
+        "auth_type": "api_key",
+    },
+    {
+        "name": "Datadog",
+        "url": "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp",
+        "description": "Query Datadog logs, metrics, traces, and dashboards.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "dbt Labs",
+        "url": "https://cloud.getdbt.com/api/ai/v1/mcp/",
+        "description": "Work with dbt data modeling, transformations, and project workflows.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Figma",
+        "url": "https://mcp.figma.com/mcp",
+        "description": "Work with Figma design files, dev handoff, and design-to-code context.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Firetiger",
+        "url": "https://api.cloud.firetiger.com/mcp/v1",
+        "description": "Run Firetiger telemetry queries, investigations, and observability automation.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "GitLab",
+        "url": "https://gitlab.com/api/v4/mcp",
+        "description": "Manage GitLab issues, merge requests, pipelines, and repos.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Hex",
+        "url": "https://app.hex.tech/mcp",
+        "description": "Search Hex workspaces, notebooks, and data analysis collaboration.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "LaunchDarkly",
+        "url": "https://mcp.launchdarkly.com/mcp/fm",
+        "description": "Manage LaunchDarkly feature flags and release controls.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Neon",
+        "url": "https://mcp.neon.tech/mcp",
+        "description": "Manage Neon serverless Postgres projects, branches, and databases.",
         "auth_type": "oauth",
     },
     {
         "name": "Notion",
         "url": "https://mcp.notion.com/mcp",
         "description": "Search and manage Notion pages, databases, and knowledge base content.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "PagerDuty",
+        "url": "https://mcp.pagerduty.com/mcp",
+        "description": "Manage PagerDuty incidents, services, schedules, and on-call rotations.",
+        "auth_type": "api_key",
+    },
+    {
+        "name": "PlanetScale",
+        "url": "https://mcp.pscale.dev/mcp/planetscale",
+        "description": "Manage PlanetScale databases, branches, schemas, and insights.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Postman",
+        "url": "https://mcp.postman.com/mcp",
+        "description": "Manage Postman collections, tests, mocks, and API lifecycle workflows.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Prisma",
+        "url": "https://mcp.prisma.io/mcp",
+        "description": "Manage Prisma Postgres databases and ORM workflows.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Render",
+        "url": "https://mcp.render.com/mcp",
+        "description": "Deploy, debug, and monitor applications on Render.",
+        "auth_type": "api_key",
+    },
+    {
+        "name": "Sanity",
+        "url": "https://mcp.sanity.io/mcp",
+        "description": "Work with Sanity content studio, schemas, and structured content.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Semgrep",
+        "url": "https://mcp.semgrep.ai/mcp",
+        "description": "Run Semgrep static analysis and security scans.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Sentry",
+        "url": "https://mcp.sentry.dev/mcp",
+        "description": "Inspect Sentry errors, traces, issues, and release context.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Slack",
+        "url": "https://mcp.slack.com/mcp",
+        "description": "Search Slack channels, send messages, and access workspace context.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Sourcegraph",
+        "url": "https://sourcegraph.com/.api/mcp/v1",
+        "description": "Search code and retrieve code intelligence across repos.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Stripe",
+        "url": "https://mcp.stripe.com",
+        "description": "Manage Stripe payments, billing, and API integration context.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Supabase",
+        "url": "https://mcp.supabase.com/mcp",
+        "description": "Manage Supabase projects, databases, and branches.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Svelte",
+        "url": "https://mcp.svelte.dev/mcp",
+        "description": "Access Svelte docs and framework development workflows.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "ThoughtSpot",
+        "url": "https://agent.thoughtspot.app/mcp",
+        "description": "Search ThoughtSpot developer docs and embedded analytics APIs.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "Wix",
+        "url": "https://mcp.wix.com/mcp",
+        "description": "Manage Wix sites, apps, and dashboard extensions.",
+        "auth_type": "oauth",
+    },
+    {
+        "name": "HubSpot",
+        "url": "https://mcp.hubspot.com",
+        "description": "Manage HubSpot contacts, companies, and deals.",
         "auth_type": "oauth",
     },
 ]
