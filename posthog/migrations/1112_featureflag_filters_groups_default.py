@@ -6,17 +6,13 @@ import posthog.models.feature_flag.feature_flag
 
 
 class Migration(migrations.Migration):
-    dependencies = [
-        ("posthog", "1111_organizationmembership_invited_by")
-    ]
+    dependencies = [("posthog", "1111_organizationmembership_invited_by")]
 
     operations = [
         migrations.AlterField(
             model_name="featureflag",
             name="filters",
-            field=models.JSONField(
-                default=posthog.models.feature_flag.feature_flag.default_filters
-            ),
+            field=models.JSONField(default=posthog.models.feature_flag.feature_flag.default_filters),
         ),
         # Idempotent backfill enforcing the groups-key invariant on existing rows.
         migrations.RunSQL(
