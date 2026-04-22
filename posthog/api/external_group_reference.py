@@ -7,6 +7,7 @@ from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.validators import UniqueTogetherValidator
 
 from posthog.api.routing import TeamAndOrgViewSetMixin
 from posthog.api.shared import UserBasicSerializer
@@ -40,6 +41,28 @@ class ExternalGroupReferenceSerializer(serializers.ModelSerializer):
         view = self.context.get("view")
         if view and hasattr(view, "organization"):
             self.fields["role"].queryset = Role.objects.filter(organization=view.organization)
+
+    def get_validators(self) -> list:
+        validators = super().get_validators()
+        view = self.context.get("view")
+        if not view or not hasattr(view, "organization"):
+            return validators
+        organization = view.organization
+        validators.extend(
+            [
+                UniqueTogetherValidator(
+                    queryset=ExternalGroupReference.objects.filter(organization=organization),
+                    fields=["provider", "provider_organization", "slug"],
+                    message="An external group with this provider, organization, and slug already exists.",
+                ),
+                UniqueTogetherValidator(
+                    queryset=ExternalGroupReference.objects.filter(organization=organization),
+                    fields=["provider", "provider_organization", "external_id"],
+                    message="An external group with this provider, organization, and external ID already exists.",
+                ),
+            ]
+        )
+        return validators
 
     def create(self, validated_data: dict[str, Any]) -> ExternalGroupReference:
         validated_data["organization"] = self.context["view"].organization
