@@ -1164,3 +1164,72 @@ class TestInstallationToolsAPI(ClickhouseTestMixin, APIBaseTest, QueryMatchingTe
             f"/api/environments/{self.team.id}/mcp_server_installations/{installation.id}/tools/refresh/"
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+class TestInstallDispatchesToolSync(ClickhouseTestMixin, APIBaseTest, QueryMatchingTest):
+    @ALLOW_URL
+    @patch("products.mcp_store.backend.presentation.views.sync_installation_tools_task")
+    def test_install_custom_api_key_dispatches_background_sync(self, mock_task, _allow):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"/api/environments/{self.team.id}/mcp_server_installations/install_custom/",
+                data={
+                    "name": "My API Server",
+                    "url": "https://mcp.custom-sync.com",
+                    "auth_type": "api_key",
+                    "api_key": "sk-test",
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        installation_id = response.json()["id"]
+        mock_task.delay.assert_called_once_with(installation_id)
+
+    @patch("products.mcp_store.backend.presentation.views.sync_installation_tools_task")
+    @patch("products.mcp_store.backend.oauth.is_url_allowed", return_value=(True, None))
+    @patch("products.mcp_store.backend.oauth.requests.post")
+    def test_oauth_redirect_dispatches_background_sync(self, mock_post, _allow, mock_task):
+        installation = MCPServerInstallation.objects.create(
+            team=self.team,
+            user=self.user,
+            url="https://mcp.oauth-sync.example.com",
+            display_name="OAuth sync",
+            auth_type="oauth",
+            oauth_metadata={
+                "issuer": "https://auth.example.com",
+                "authorization_endpoint": "https://auth.example.com/authorize",
+                "token_endpoint": "https://auth.example.com/token",
+            },
+            oauth_issuer_url="https://auth.example.com",
+            sensitive_configuration={"dcr_client_id": "dcr-client-id", "dcr_is_user_provided": False},
+        )
+
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {"access_token": "tok", "token_type": "bearer"}
+
+        state_token = "sync-dispatch-state"
+        token_hash = hashlib.sha256(state_token.encode("utf-8")).hexdigest()
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        MCPOAuthState.objects.create(
+            token_hash=token_hash,
+            installation=installation,
+            team=self.team,
+            pkce_verifier="verifier",
+            install_source="posthog",
+            posthog_code_callback_url="",
+            expires_at=timezone.now() + timedelta(seconds=600),
+            created_by=self.user,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.get(
+                "/api/mcp_store/oauth_redirect/",
+                {"state": state_token, "code": "auth-code"},
+            )
+
+        assert response.status_code == 302
+        mock_task.delay.assert_called_once_with(str(installation.id))

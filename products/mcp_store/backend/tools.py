@@ -17,7 +17,7 @@ from posthog.security.url_validation import is_url_allowed
 
 from .models import MCPServerInstallation, MCPServerInstallationTool
 from .oauth import TokenRefreshError, is_token_expiring, refresh_installation_token
-from .proxy import UPSTREAM_TIMEOUT, build_upstream_auth_headers
+from .proxy import build_upstream_auth_headers
 
 logger = structlog.get_logger(__name__)
 
@@ -31,6 +31,11 @@ _TOOLS_LIST_ID = 2
 # incompatible way.
 _PROTOCOL_VERSION = "2024-11-05"
 _CLIENT_INFO: dict[str, Any] = {"name": "posthog-mcp-store", "version": "1.0"}
+
+# Each handshake step should return in well under a second.
+# We cap it aggressively (separate from the proxy's 180s, which
+# covers real tool execution) so a hung upstream can't pin a Django worker.
+HANDSHAKE_TIMEOUT = 10
 
 
 class ToolsFetchError(Exception):
@@ -74,7 +79,7 @@ def fetch_upstream_tools(installation: MCPServerInstallation) -> list[dict[str, 
     }
 
     try:
-        with httpx.Client(timeout=UPSTREAM_TIMEOUT) as client:
+        with httpx.Client(timeout=HANDSHAKE_TIMEOUT) as client:
             session_id = _mcp_initialize(client, installation.url, base_headers)
             session_headers = dict(base_headers)
             if session_id:

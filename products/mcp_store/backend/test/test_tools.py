@@ -10,7 +10,12 @@ from django.utils import timezone
 import httpx
 
 from products.mcp_store.backend.models import MCPServerInstallation, MCPServerInstallationTool
-from products.mcp_store.backend.tools import ToolsFetchError, fetch_upstream_tools, sync_installation_tools
+from products.mcp_store.backend.tools import (
+    HANDSHAKE_TIMEOUT,
+    ToolsFetchError,
+    fetch_upstream_tools,
+    sync_installation_tools,
+)
 
 
 def _build_response(
@@ -64,6 +69,20 @@ class TestFetchUpstreamTools(ClickhouseTestMixin, APIBaseTest):
         }
         defaults.update(overrides)
         return MCPServerInstallation.objects.create(**defaults)
+
+    @patch("products.mcp_store.backend.tools.is_url_allowed", return_value=(True, None))
+    @patch("products.mcp_store.backend.tools.httpx.Client")
+    def test_fetch_upstream_tools_uses_handshake_timeout(self, mock_client_cls, _allow):
+        # The handshake must not inherit the proxy's 180s budget — that would let a
+        # slow upstream hold a Django worker for minutes.
+        installation = self._installation()
+        tools_body = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "alpha"}]}})
+        _install_handshake_mock(mock_client_cls, tools_list_response=_build_response(body=tools_body))
+
+        fetch_upstream_tools(installation)
+
+        assert mock_client_cls.call_args.kwargs["timeout"] == HANDSHAKE_TIMEOUT
+        assert HANDSHAKE_TIMEOUT <= 30  # guard against accidental regression
 
     @patch("products.mcp_store.backend.tools.is_url_allowed", return_value=(True, None))
     @patch("products.mcp_store.backend.tools.httpx.Client")

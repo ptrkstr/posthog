@@ -45,6 +45,7 @@ from ..oauth import (
     register_dcr_client,
 )
 from ..proxy import proxy_mcp_request, validate_installation_auth
+from ..tasks import sync_installation_tools_task
 from ..tools import ToolsFetchError, sync_installation_tools
 
 
@@ -497,11 +498,8 @@ class MCPServerInstallationViewSet(TeamAndOrgViewSetMixin, viewsets.ModelViewSet
             installation.sensitive_configuration = {"api_key": api_key}
             installation.save(update_fields=["sensitive_configuration", "updated_at"])
 
-            # Best-effort tool sync for api_key installs; failures don't block the install.
-            try:
-                sync_installation_tools(installation)
-            except ToolsFetchError as exc:
-                logger.info("Initial tool sync failed for api_key install", error=str(exc))
+            # Tool sync runs in the background so a slow upstream can't block the install request.
+            transaction.on_commit(lambda: sync_installation_tools_task.delay(str(installation.id)))
 
             report_user_action(
                 request.user,
@@ -626,10 +624,7 @@ class MCPServerInstallationViewSet(TeamAndOrgViewSetMixin, viewsets.ModelViewSet
             if not created:
                 return Response({"detail": "This server URL is already installed."}, status=status.HTTP_400_BAD_REQUEST)
 
-            try:
-                sync_installation_tools(installation)
-            except ToolsFetchError as exc:
-                logger.info("Initial tool sync failed for api_key custom install", error=str(exc))
+            transaction.on_commit(lambda: sync_installation_tools_task.delay(str(installation.id)))
 
             logger.info(
                 "MCP server installed via API key",
@@ -1129,12 +1124,8 @@ class MCPOAuthRedirectViewSet(viewsets.ViewSet):
                 posthog_code_callback_url=posthog_code_callback_url,
             )
 
-        # Best-effort tool sync on successful OAuth completion. Failures here
-        # don't undo the install — users can retry from the UI's Refresh button.
-        try:
-            sync_installation_tools(installation)
-        except ToolsFetchError as exc:
-            logger.info("Initial tool sync failed post-OAuth", error=str(exc))
+        # Tool sync runs in the background so a slow upstream can't block the OAuth redirect.
+        transaction.on_commit(lambda: sync_installation_tools_task.delay(str(installation.id)))
 
         logger.info(
             "MCP server installed via OAuth",
