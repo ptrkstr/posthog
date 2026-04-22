@@ -1,7 +1,15 @@
 from rest_framework import decorators, exceptions, viewsets
 from rest_framework_extensions.routers import NestedRegistryItem
 
-from posthog.api import data_color_theme, hog_flow, hog_flow_template, metalytics, my_notifications, project
+from posthog.api import (
+    data_color_theme,
+    external_group_reference,
+    hog_flow,
+    hog_flow_template,
+    metalytics,
+    my_notifications,
+    project,
+)
 from posthog.api.batch_imports import BatchImportViewSet
 from posthog.api.csp_reporting import CSPReportingViewSet
 from posthog.api.js_snippet import JsSnippetViewSet
@@ -619,6 +627,12 @@ organizations_router.register(
     r"integrations",
     organization_integration.OrganizationIntegrationViewSet,
     "organization_integrations",
+    ["organization_id"],
+)
+organizations_router.register(
+    r"external_group_references",
+    external_group_reference.ExternalGroupReferenceViewSet,
+    "organization_external_group_references",
     ["organization_id"],
 )
 organizations_router.register(

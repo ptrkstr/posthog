@@ -2394,6 +2394,129 @@ class GitHubIntegration:
         repos, _ = self.list_repositories(limit=max_repos, offset=0)
         return repos
 
+    def list_org_teams(self, *, limit: int = 100, offset: int = 0) -> tuple[list[dict], bool]:
+        """List teams in the GitHub organization.
+
+        Requires the GitHub App to have ``Organization > Members: Read``
+        permission.  Returns ``([], False)`` gracefully on 403 (permission
+        not granted) or any other error.
+
+        Returns a tuple of ``(teams, has_more)`` where each team dict
+        contains ``id``, ``slug``, and ``name``.
+        """
+        GITHUB_PER_PAGE = 100
+        org = self.organization()
+        if not org:
+            return [], False
+
+        try:
+            if self.access_token_expired():
+                self.refresh_access_token()
+        except Exception:
+            logger.warning("GitHubIntegration: token refresh pre-check failed", exc_info=True)
+
+        def fetch(page: int) -> requests.Response:
+            access_token = self.integration.sensitive_config.get("access_token")
+            return requests.get(
+                f"https://api.github.com/orgs/{org}/teams?per_page={GITHUB_PER_PAGE}&page={page}",
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {access_token}",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                },
+            )
+
+        def extract_teams(body: list) -> list[dict]:
+            return [
+                {
+                    "id": team["id"],
+                    "slug": team["slug"],
+                    "name": team["name"],
+                }
+                for team in body
+                if isinstance(team, dict)
+                and isinstance(team.get("id"), int)
+                and isinstance(team.get("slug"), str)
+                and isinstance(team.get("name"), str)
+            ]
+
+        first_page = offset // GITHUB_PER_PAGE + 1
+        skip = offset % GITHUB_PER_PAGE
+        needed = skip + limit
+
+        for attempt in range(2):
+            try:
+                response = fetch(first_page)
+            except requests.RequestException:
+                logger.warning("GitHubIntegration: list_org_teams network error", exc_info=True)
+                return [], False
+
+            if response.status_code == 401:
+                try:
+                    self.refresh_access_token()
+                except Exception:
+                    logger.warning("GitHubIntegration: token refresh after 401 failed", exc_info=True)
+                    return [], False
+                try:
+                    response = fetch(first_page)
+                except requests.RequestException:
+                    logger.warning("GitHubIntegration: list_org_teams network error on retry", exc_info=True)
+                    return [], False
+
+            if response.status_code == 403:
+                logger.info(
+                    "GitHubIntegration: list_org_teams forbidden — missing Organization Members:Read permission"
+                )
+                return [], False
+
+            try:
+                body = response.json()
+            except Exception:
+                if response.status_code in {502, 503, 504} and attempt == 0:
+                    continue
+                logger.warning(
+                    "GitHubIntegration: list_org_teams non-JSON response",
+                    status_code=response.status_code,
+                )
+                return [], False
+
+            if response.status_code == 200 and isinstance(body, list):
+                all_fetched = extract_teams(body)
+                has_next_page = len(body) == GITHUB_PER_PAGE
+                break
+
+            if response.status_code in {502, 503, 504} and attempt == 0:
+                continue
+
+            logger.warning(
+                "GitHubIntegration: failed to list org teams",
+                status_code=response.status_code,
+            )
+            return [], False
+        else:
+            return [], False
+
+        current_page = first_page
+        while len(all_fetched) < needed and has_next_page:
+            current_page += 1
+            try:
+                response = fetch(current_page)
+            except requests.RequestException:
+                break
+            try:
+                body = response.json()
+            except Exception:
+                break
+            if response.status_code != 200 or not isinstance(body, list):
+                break
+            all_fetched.extend(extract_teams(body))
+            has_next_page = len(body) == GITHUB_PER_PAGE
+
+        result = all_fetched[skip : skip + limit]
+        has_more = has_next_page or (skip + limit < len(all_fetched))
+
+        return result, has_more
+
     def get_top_starred_repository(self) -> str | None:
         """Get the repository with the most stars from the GitHub integration.
 
