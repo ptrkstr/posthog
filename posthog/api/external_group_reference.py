@@ -18,6 +18,7 @@ from ee.models.rbac.role import Role
 
 class ExternalGroupReferenceSerializer(serializers.ModelSerializer):
     created_by = UserBasicSerializer(read_only=True)
+    role = serializers.PrimaryKeyRelatedField(queryset=Role.objects.none())
 
     class Meta:
         model = ExternalGroupReference
@@ -34,11 +35,11 @@ class ExternalGroupReferenceSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "created_by"]
 
-    def validate_role(self, value: Role) -> Role:
-        organization = self.context["view"].organization
-        if value.organization_id != organization.id:
-            raise serializers.ValidationError("Role must belong to the same organization.")
-        return value
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        view = self.context.get("view")
+        if view and hasattr(view, "organization"):
+            self.fields["role"].queryset = Role.objects.filter(organization=view.organization)
 
     def create(self, validated_data: dict[str, Any]) -> ExternalGroupReference:
         validated_data["organization"] = self.context["view"].organization
