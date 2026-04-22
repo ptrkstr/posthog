@@ -24,7 +24,7 @@ from posthog.hogql_queries.ai.vector_search_query_runner import LATEST_ACTIONS_E
 from posthog.temporal.ai import SyncVectorsInputs
 from posthog.temporal.ai.sync_vectors import EmbeddingVersion
 from posthog.temporal.common.client import async_connect
-from posthog.temporal.common.schedule import a_create_schedule, a_schedule_exists, a_update_schedule
+from posthog.temporal.common.schedule import a_create_schedule, a_delete_schedule, a_schedule_exists, a_update_schedule
 from posthog.temporal.data_imports.signals.conversations_schedule import (
     create_conversations_signals_coordinator_schedule,
 )
@@ -512,6 +512,13 @@ async def create_session_summarization_sweep_schedule(client: Client):
             session_summarization_sweep_schedule,
             trigger_immediately=False,
         )
+
+    # Clean up the legacy hourly clustering coordinator schedule if it still exists.
+    # Its workflow and activities are no longer registered on any worker, so leaving
+    # it in place would produce continuous unknown-workflow errors every hour.
+    legacy_schedule_id = "video-segment-clustering-coordinator-schedule"
+    if await a_schedule_exists(client, legacy_schedule_id):
+        await a_delete_schedule(client, legacy_schedule_id)
 
 
 async def create_count_all_playlists_schedule(client: Client):

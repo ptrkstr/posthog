@@ -29,6 +29,7 @@ with workflow.unsafe.imports_passed_through():
         get_team_batch_activity,
     )
     from posthog.temporal.session_replay.session_summarization_sweep.constants import (
+        MAX_PENDING_SUMMARIZATIONS,
         MAX_SESSIONS_PER_TEAM,
         SESSION_LOOKBACK_HOURS,
         SWEEP_WORKFLOW_NAME,
@@ -42,6 +43,44 @@ with workflow.unsafe.imports_passed_through():
     from posthog.temporal.session_replay.session_summary.types.single import SingleSessionSummaryInputs
 
     from ee.hogai.session_summaries.constants import DEFAULT_VIDEO_UNDERSTANDING_MODEL
+
+
+def allocate_sessions_to_start(
+    viable_work: list[tuple[TeamBatchItem, FindSessionsResult]],
+    remaining_capacity: int,
+) -> tuple[list[tuple[TeamBatchItem, str, int, str | None]], int]:
+    """Round-robin interleave sessions across teams up to remaining_capacity.
+
+    Elastic per-team budget: each team gets a turn in round-robin order, so
+    spare capacity from teams with few sessions flows to teams with more.
+    Returns (allocated, deferred_count) where allocated is a list of
+    (team, session_id, user_id, user_distinct_id) tuples ordered for fair
+    fan-out, and deferred_count is the number of sessions left for a later
+    cycle.
+    """
+    total_sessions = sum(len(result.session_ids) for _, result in viable_work)
+    if remaining_capacity <= 0 or not viable_work:
+        return [], total_sessions
+
+    queues: list[tuple[TeamBatchItem, FindSessionsResult, list[str]]] = [
+        (team, result, list(result.session_ids)) for team, result in viable_work
+    ]
+    allocated: list[tuple[TeamBatchItem, str, int, str | None]] = []
+
+    while queues and len(allocated) < remaining_capacity:
+        next_round: list[tuple[TeamBatchItem, FindSessionsResult, list[str]]] = []
+        for team, result, queue in queues:
+            if len(allocated) < remaining_capacity and queue:
+                session_id = queue.pop(0)
+                # user_id non-None is enforced by the caller's viable-work filter.
+                assert result.user_id is not None
+                allocated.append((team, session_id, result.user_id, result.user_distinct_id))
+            if queue:
+                next_round.append((team, result, queue))
+        queues = next_round
+
+    deferred = sum(len(queue) for _, _, queue in queues)
+    return allocated, deferred
 
 
 @temporalio.workflow.defn(name=SWEEP_WORKFLOW_NAME)
@@ -125,7 +164,7 @@ class SessionSummarizationSweepWorkflow(PostHogWorkflow):
             return_exceptions=True,
         )
 
-        start_tasks: list[asyncio.Future] = []
+        viable_work: list[tuple[TeamBatchItem, FindSessionsResult]] = []
         teams_failed = 0
         for team_item, result in zip(batch.teams, team_results):
             if isinstance(result, BaseException):
@@ -139,18 +178,15 @@ class SessionSummarizationSweepWorkflow(PostHogWorkflow):
             find_result: FindSessionsResult = result  # type: ignore[assignment]
             if not find_result.session_ids or find_result.user_id is None:
                 continue
-            for session_id in find_result.session_ids:
-                start_tasks.append(
-                    asyncio.ensure_future(
-                        self._start_child(
-                            team_item,
-                            session_id,
-                            find_result.user_id,
-                            find_result.user_distinct_id,
-                        )
-                    )
-                )
+            viable_work.append((team_item, find_result))
 
+        remaining_capacity = max(0, MAX_PENDING_SUMMARIZATIONS - backpressure.running_count)
+        allocated, workflows_deferred = allocate_sessions_to_start(viable_work, remaining_capacity)
+
+        start_tasks = [
+            asyncio.ensure_future(self._start_child(team_item, session_id, user_id, user_distinct_id))
+            for team_item, session_id, user_id, user_distinct_id in allocated
+        ]
         start_results = await asyncio.gather(*start_tasks) if start_tasks else []
         workflows_started = sum(1 for started in start_results if started)
         workflows_skipped_already_running = len(start_results) - workflows_started
@@ -161,6 +197,8 @@ class SessionSummarizationSweepWorkflow(PostHogWorkflow):
             "teams_failed": teams_failed,
             "workflows_started": workflows_started,
             "workflows_skipped_already_running": workflows_skipped_already_running,
+            "workflows_deferred_to_next_cycle": workflows_deferred,
+            "remaining_capacity": remaining_capacity,
             "running_count": backpressure.running_count,
         }
 
