@@ -577,6 +577,15 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
               AND log_source_id = %(log_source_id)s
               AND positionCaseInsensitiveUTF8(message, 'duplicate execution detected') > 0
               AND timestamp >= toDate(NOW() - INTERVAL 30 DAY)
+              AND instance_id NOT IN (
+                  SELECT instance_id
+                  FROM log_entries
+                  WHERE team_id = %(team_id)s
+                    AND log_source = 'hog_flow'
+                    AND log_source_id = %(log_source_id)s
+                    AND positionCaseInsensitiveUTF8(message, '[Replay] Queued') > 0
+                    AND timestamp >= toDate(NOW() - INTERVAL 30 DAY)
+              )
             ORDER BY timestamp DESC
             LIMIT %(limit)s
         """
@@ -676,7 +685,27 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
         if res.status_code != 200:
             return Response({"status": "error", "message": res.json().get("error")}, status=res.status_code)
 
-        return Response(res.json())
+        response_data = res.json()
+
+        # Mark this blocked run as replayed so it's excluded from the blocked_runs list
+        from datetime import UTC, datetime
+
+        from posthog.clickhouse.log_entries import INSERT_LOG_ENTRY_SQL
+
+        sync_execute(
+            INSERT_LOG_ENTRY_SQL,
+            {
+                "team_id": self.team_id,
+                "log_source": "hog_flow",
+                "log_source_id": str(hog_flow.id),
+                "instance_id": request.data.get("instance_id", ""),
+                "timestamp": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"),
+                "level": "info",
+                "message": f"[Replay] Queued replay for event {event_uuid} from action {action_id}. New invocation: {response_data.get('invocation_id', 'unknown')}",
+            },
+        )
+
+        return Response(response_data)
 
     @extend_schema(request=BlastRadiusRequestSerializer, responses=BlastRadiusSerializer)
     @action(methods=["POST"], detail=False)

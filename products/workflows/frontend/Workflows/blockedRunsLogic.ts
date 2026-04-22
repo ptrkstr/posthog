@@ -76,6 +76,7 @@ export const blockedRunsLogic = kea<blockedRunsLogicType>([
                     await api.hogFlows.replayBlockedRun(props.id, {
                         event_uuid: run.event_uuid!,
                         action_id: run.action_id!,
+                        instance_id: run.instance_id,
                     })
                     succeeded++
                 } catch {
