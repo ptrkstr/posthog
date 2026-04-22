@@ -55,7 +55,7 @@ export function WorkflowScene(props: WorkflowSceneLogicProps): JSX.Element {
     const logic = workflowLogic({ id: props.id, tabId: props.tabId, templateId, editTemplateId })
     const { workflowLoading, originalWorkflow } = useValues(logic)
 
-    const showBlockedRuns = useFeatureFlag(FEATURE_FLAGS.WORKFLOWS_REPLAY_BLOCKED_RUNS)
+    const showBlockedRuns = useFeatureFlag('WORKFLOWS_REPLAY_BLOCKED_RUNS')
 
     // Attach child logics to the scene logic so they persist across tab switches
     useAttachedLogic(batchJobsLogic, sceneLogic)
