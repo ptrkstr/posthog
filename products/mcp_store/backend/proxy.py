@@ -115,7 +115,7 @@ def _jsonrpc_error(request_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
-def _evaluate_tool_call(installation: MCPServerInstallation, item: dict[str, Any]) -> dict[str, Any] | None:
+def _evaluate_tool_call(installation: MCPServerInstallation, item: Any) -> dict[str, Any] | None:
     """Check a single JSON-RPC item against the installation's tool approval state.
 
     Returns a JSON-RPC error object to send back (short-circuiting the upstream
