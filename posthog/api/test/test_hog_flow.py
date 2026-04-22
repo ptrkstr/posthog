@@ -1,7 +1,9 @@
+import uuid as uuid_mod
+from datetime import UTC, datetime
 from typing import Optional
 
-from posthog.test.base import APIBaseTest
-from unittest.mock import patch
+from posthog.test.base import APIBaseTest, ClickhouseTestMixin
+from unittest.mock import Mock, patch
 
 from parameterized import parameterized
 from rest_framework import status
@@ -1512,3 +1514,144 @@ class TestHogFlowAPI(APIBaseTest):
         assert response.status_code == expected_status, response.json()
         if expected_error:
             assert response.json()["detail"] == expected_error
+
+
+class TestHogFlowBlockedRuns(ClickhouseTestMixin, APIBaseTest):
+    def setUp(self):
+        super().setUp()
+        sync_template_to_db(webhook_template)
+
+    def _create_flow(self) -> str:
+        trigger_action = {
+            "id": "trigger_node",
+            "name": "trigger_1",
+            "type": "trigger",
+            "config": {
+                "type": "event",
+                "filters": {
+                    "events": [{"id": "$pageview", "name": "$pageview", "type": "events", "order": 0}],
+                },
+            },
+        }
+        action = {
+            "id": "action_1",
+            "name": "action_1",
+            "type": "function",
+            "config": {"template_id": "template-webhook", "inputs": {"url": {"value": "https://example.com"}}},
+        }
+        hog_flow = {"name": "Test Flow", "actions": [trigger_action, action]}
+        response = self.client.post(f"/api/projects/{self.team.id}/hog_flows", hog_flow)
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        return response.json()["id"]
+
+    def _insert_blocked_log(self, flow_id: str, instance_id: str, action_id: str, event_uuid: str):
+        from posthog.clickhouse.client.execute import sync_execute
+        from posthog.clickhouse.log_entries import INSERT_LOG_ENTRY_SQL
+
+        sync_execute(
+            INSERT_LOG_ENTRY_SQL,
+            {
+                "team_id": self.team.pk,
+                "log_source": "hog_flow",
+                "log_source_id": flow_id,
+                "instance_id": instance_id,
+                "timestamp": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"),
+                "level": "warn",
+                "message": (
+                    f"[Action:{action_id}] Skipped: duplicate execution detected "
+                    f"for event {event_uuid}. Another invocation (other-inv-id) already executed this action."
+                ),
+            },
+        )
+
+    def test_blocked_runs_returns_parsed_results(self):
+        flow_id = self._create_flow()
+        event_uuid = "550e8400-e29b-41d4-a716-446655440000"
+
+        self._insert_blocked_log(flow_id, "inv-001", "action_1", event_uuid)
+        self._insert_blocked_log(flow_id, "inv-002", "action_1", "660e8400-e29b-41d4-a716-446655440000")
+
+        response = self.client.get(f"/api/projects/{self.team.id}/hog_flows/{flow_id}/blocked_runs")
+        assert response.status_code == status.HTTP_200_OK
+        results = response.json()["results"]
+        assert len(results) == 2
+
+        for result in results:
+            assert result["action_id"] == "action_1"
+            assert result["event_uuid"] is not None
+            assert result["instance_id"] is not None
+
+    def test_blocked_runs_empty_when_no_blocked_logs(self):
+        flow_id = self._create_flow()
+
+        response = self.client.get(f"/api/projects/{self.team.id}/hog_flows/{flow_id}/blocked_runs")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["results"] == []
+
+    def test_blocked_runs_scoped_to_workflow(self):
+        flow_a = self._create_flow()
+        flow_b = self._create_flow()
+
+        self._insert_blocked_log(flow_a, "inv-001", "action_1", "550e8400-e29b-41d4-a716-446655440000")
+        self._insert_blocked_log(flow_b, "inv-002", "action_1", "660e8400-e29b-41d4-a716-446655440000")
+
+        response = self.client.get(f"/api/projects/{self.team.id}/hog_flows/{flow_a}/blocked_runs")
+        results = response.json()["results"]
+        assert len(results) == 1
+        assert results[0]["instance_id"] == "inv-001"
+
+    @patch("posthog.api.hog_flow.replay_hog_flow_invocation")
+    def test_replay_blocked_run_success(self, mock_replay):
+        from posthog.models.event.util import create_event
+
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {"status": "queued", "invocation_id": "new-inv-123"}
+        mock_replay.return_value = mock_response
+
+        flow_id = self._create_flow()
+        event_uuid = uuid_mod.uuid4()
+        create_event(
+            event_uuid=event_uuid,
+            event="$pageview",
+            team=self.team,
+            distinct_id="user-1",
+            properties={"url": "https://example.com"},
+        )
+
+        response = self.client.post(
+            f"/api/projects/{self.team.id}/hog_flows/{flow_id}/replay_blocked_run",
+            {"event_uuid": str(event_uuid), "action_id": "action_1"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["status"] == "queued"
+        assert response.json()["invocation_id"] == "new-inv-123"
+
+        mock_replay.assert_called_once()
+        call_kwargs = mock_replay.call_args
+        assert call_kwargs[1]["action_id"] == "action_1"
+        assert call_kwargs[1]["clickhouse_event"]["uuid"] == str(event_uuid)
+
+    def test_replay_blocked_run_missing_params(self):
+        flow_id = self._create_flow()
+
+        response = self.client.post(
+            f"/api/projects/{self.team.id}/hog_flows/{flow_id}/replay_blocked_run",
+            {"event_uuid": "550e8400-e29b-41d4-a716-446655440000"},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+        response = self.client.post(
+            f"/api/projects/{self.team.id}/hog_flows/{flow_id}/replay_blocked_run",
+            {"action_id": "action_1"},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_replay_blocked_run_event_not_found(self):
+        flow_id = self._create_flow()
+
+        response = self.client.post(
+            f"/api/projects/{self.team.id}/hog_flows/{flow_id}/replay_blocked_run",
+            {"event_uuid": "550e8400-e29b-41d4-a716-446655440000", "action_id": "action_1"},
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
