@@ -561,6 +561,12 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
     def blocked_runs(self, request: Request, *args, **kwargs):
         """List workflow runs that were blocked by the dedup bug."""
         from posthog.clickhouse.client.execute import sync_execute
+        from posthog.models.feature_flag import FeatureFlag
+
+        if not FeatureFlag.objects.filter(
+            team_id=self.team_id, key="workflows-replay-blocked-runs", active=True
+        ).exists():
+            return Response({"results": []})
 
         hog_flow = self.get_object()
 
@@ -634,6 +640,12 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
     def replay_blocked_run(self, request: Request, *args, **kwargs):
         """Replay a workflow run that was blocked by the dedup bug, starting from the blocked action."""
         from posthog.clickhouse.client.execute import sync_execute
+        from posthog.models.feature_flag import FeatureFlag
+
+        if not FeatureFlag.objects.filter(
+            team_id=self.team_id, key="workflows-replay-blocked-runs", active=True
+        ).exists():
+            return Response({"error": "This feature is not enabled"}, status=403)
 
         hog_flow = self.get_object()
 
