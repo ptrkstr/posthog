@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from posthog.api.routing import TeamAndOrgViewSetMixin
 from posthog.api.shared import UserBasicSerializer
 from posthog.models.external_group_reference import ExternalGroupReference
-from posthog.permissions import OrganizationAdminWritePermissions
+from posthog.permissions import OrganizationAdminWritePermissions, TimeSensitiveActionPermission
 
 from ee.models.rbac.role import Role
 
@@ -91,7 +91,7 @@ class ExternalGroupReferenceViewSet(
     scope_object = "organization"
     serializer_class = ExternalGroupReferenceSerializer
     queryset = ExternalGroupReference.objects.select_related("created_by", "role").all()
-    permission_classes = [OrganizationAdminWritePermissions]
+    permission_classes = [OrganizationAdminWritePermissions, TimeSensitiveActionPermission]
 
     def safely_get_queryset(self, queryset: QuerySet) -> QuerySet:
         provider = self.request.query_params.get("provider")
