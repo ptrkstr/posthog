@@ -24,7 +24,7 @@ export const blockedRunsLogic = kea<blockedRunsLogicType>([
     key((props) => props.id),
     actions({
         toggleRunSelection: (instanceId: string) => ({ instanceId }),
-        selectAllRuns: true,
+        setSelectedRunIds: (ids: Set<string>) => ({ ids }),
         clearSelection: true,
         replaySelectedRuns: true,
     }),
@@ -52,8 +52,7 @@ export const blockedRunsLogic = kea<blockedRunsLogicType>([
                     }
                     return next
                 },
-                selectAllRuns: (_, __, ___, { blockedRuns }) =>
-                    new Set(blockedRuns.map((r: BlockedRun) => r.instance_id)),
+                setSelectedRunIds: (_, { ids }) => ids,
                 clearSelection: () => new Set<string>(),
                 loadBlockedRunsSuccess: () => new Set<string>(),
             },

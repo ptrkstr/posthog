@@ -13,7 +13,7 @@ import { BlockedRun, blockedRunsLogic } from './blockedRunsLogic'
 export function BlockedRunsReplay({ id }: { id: string }): JSX.Element {
     const logic = blockedRunsLogic({ id })
     const { blockedRuns, blockedRunsLoading, selectedRunIds } = useValues(logic)
-    const { toggleRunSelection, selectAllRuns, clearSelection, replaySelectedRuns } = useActions(logic)
+    const { toggleRunSelection, setSelectedRunIds, clearSelection, replaySelectedRuns } = useActions(logic)
 
     const selectedCount = selectedRunIds.size
     const allSelected = blockedRuns.length > 0 && blockedRuns.every((r) => selectedRunIds.has(r.instance_id))
@@ -39,7 +39,9 @@ export function BlockedRunsReplay({ id }: { id: string }): JSX.Element {
             title: (
                 <LemonCheckbox
                     checked={allSelected ? true : selectedCount > 0 ? 'indeterminate' : false}
-                    onChange={(checked) => (checked ? selectAllRuns() : clearSelection())}
+                    onChange={(checked) =>
+                        checked ? setSelectedRunIds(new Set(blockedRuns.map((r) => r.instance_id))) : clearSelection()
+                    }
                 />
             ),
             width: 0,
