@@ -54,6 +54,10 @@ if not settings.DEBUG:
 _DEFAULT_FILTER_TEST_ACCOUNTS = False  # Summarize all sessions (it's also faster to skip this filter)
 
 
+class _SourceNotEnabled(Exception):
+    """Marker: SESSION_ANALYSIS_CLUSTER config was disabled/deleted mid-cycle."""
+
+
 def _load_user_defined_recordings_query(team_id: int) -> RecordingsQuery | None:
     try:
         config = SignalSourceConfig.objects.get(
@@ -62,14 +66,21 @@ def _load_user_defined_recordings_query(team_id: int) -> RecordingsQuery | None:
             source_type=SignalSourceConfig.SourceType.SESSION_ANALYSIS_CLUSTER,
             enabled=True,
         )
+    except SignalSourceConfig.DoesNotExist:
+        # Config was toggled off between team-batch selection and session fetch —
+        # a normal race under the continuous sweep, not an error. Signaled via
+        # exception so the caller doesn't conflate this with the "enabled but
+        # has no filters" case (which does run with default filters).
+        raise _SourceNotEnabled() from None
+
+    try:
         recording_filters = config.config.get("recording_filters")
         if recording_filters and isinstance(recording_filters, dict):
             return convert_filters_to_recordings_query(recording_filters)
         return None
     except Exception as e:
-        # If no session analysis source is enabled, we should fail with no retry, as we shouldn't have gotten here
         capture_exception(e)
-        raise ApplicationError(f"Error loading user defined recordings query") from e
+        raise ApplicationError("Error loading user defined recordings query") from e
 
 
 def fetch_recent_session_ids(
@@ -79,7 +90,10 @@ def fetch_recent_session_ids(
     limit: int = MAX_CANDIDATE_SESSIONS,
 ) -> list[str]:
     """Fetch session IDs of recordings that ended within the lookback period."""
-    user_defined_query = _load_user_defined_recordings_query(team.id)
+    try:
+        user_defined_query = _load_user_defined_recordings_query(team.id)
+    except _SourceNotEnabled:
+        return []
     if user_defined_query:
         # Running a RecordingsQuery for consistency with the session recordings API
         query = RecordingsQuery(

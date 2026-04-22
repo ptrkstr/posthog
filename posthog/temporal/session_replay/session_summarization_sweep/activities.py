@@ -82,8 +82,11 @@ async def get_team_batch_activity(cycle_num: int) -> TeamBatchResult:
     """Pick this cycle's TEAM_BATCH_SIZE teams using a cycle-offset rotation.
 
     Over one full rotation (ceil(total_teams / TEAM_BATCH_SIZE) cycles) every
-    enabled team appears in exactly one batch. With the sweep running every
-    minute, 1000 teams / 50 = 20-minute rotation.
+    enabled team is visited at least once. When `total_teams` is not a multiple
+    of `TEAM_BATCH_SIZE` the wrap-around causes overlap (some teams seen twice
+    per rotation), but the `SingleSessionSummary.summaries_exist` dedup keeps
+    the extra work cheap. With the sweep running every minute, 1000 teams / 50
+    = 20-minute rotation.
     """
     teams = await database_sync_to_async(_select_team_batch)(cycle_num)
     return TeamBatchResult(teams=teams)
@@ -97,8 +100,9 @@ def _load_team_user_and_sessions(
     if not session_ids:
         return team, [], None
     # Summarization requires _some_ user. TODO: make summarization support a
-    # system-initiated mode and drop this.
-    system_user = team.all_users_with_access().first()
+    # system-initiated mode and drop this. Ordering is explicit so the chosen
+    # user is stable across cycles — the downstream `redis_key_base` embeds it.
+    system_user = team.all_users_with_access().order_by("id").first()
     return team, session_ids, system_user
 
 

@@ -209,3 +209,18 @@ async def test_find_sessions_returns_empty_when_team_has_no_user(activity_enviro
     finally:
         await sync_to_async(lonely_team.delete)()
         await sync_to_async(lonely_org.delete)()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_find_sessions_returns_empty_when_config_disabled_mid_cycle(activity_environment, team):
+    """If the user disables the SESSION_ANALYSIS_CLUSTER config between batch selection and
+    session fetch, the activity should return an empty result — not raise an ApplicationError
+    that would mark the team as failed and capture a Sentry event on every toggle.
+    """
+    # No SignalSourceConfig created for this team → simulates "disabled/deleted mid-cycle"
+    # since the batch query filters by enabled=True.
+    from posthog.session_recordings.ai_data.summary_candidates import fetch_recent_session_ids
+
+    session_ids = await sync_to_async(fetch_recent_session_ids)(team=team, lookback_hours=2)
+    assert session_ids == []
