@@ -23,7 +23,6 @@ from temporalio.client import (
 from posthog.hogql_queries.ai.vector_search_query_runner import LATEST_ACTIONS_EMBEDDING_VERSION
 from posthog.temporal.ai import SyncVectorsInputs
 from posthog.temporal.ai.sync_vectors import EmbeddingVersion
-from posthog.temporal.ai.video_segment_clustering.schedule import create_video_segment_clustering_coordinator_schedule
 from posthog.temporal.common.client import async_connect
 from posthog.temporal.common.schedule import a_create_schedule, a_schedule_exists, a_update_schedule
 from posthog.temporal.data_imports.signals.conversations_schedule import (
@@ -58,6 +57,13 @@ from posthog.temporal.salesforce_enrichment.workflow import SalesforceEnrichment
 from posthog.temporal.session_replay.delete_recordings.types import PurgeDeletedMetadataInput
 from posthog.temporal.session_replay.enforce_max_replay_retention.types import EnforceMaxReplayRetentionInput
 from posthog.temporal.session_replay.replay_count_metrics.types import ReplayCountMetricsInput
+from posthog.temporal.session_replay.session_summarization_sweep.constants import (
+    SWEEP_EXECUTION_TIMEOUT,
+    SWEEP_SCHEDULE_ID,
+    SWEEP_SCHEDULE_INTERVAL,
+    SWEEP_WORKFLOW_ID,
+    SWEEP_WORKFLOW_NAME,
+)
 from posthog.temporal.subscriptions.types import ScheduleAllSubscriptionsWorkflowInputs
 from posthog.temporal.weekly_digest.types import WeeklyDigestInput
 
@@ -470,6 +476,44 @@ async def create_replay_count_metrics_schedule(client: Client):
         )
 
 
+async def create_session_summarization_sweep_schedule(client: Client):
+    """Create or update the schedule for the continuous session summarization sweep.
+
+    Runs every minute on the session replay task queue. Each cycle picks a
+    rotating batch of teams from `SignalSourceConfig(SESSION_ANALYSIS_CLUSTER,
+    enabled=True)` and kicks off `summarize-session` children for their recent
+    unsummarized sessions. Replaces the hourly video segment clustering
+    coordinator.
+    """
+    session_summarization_sweep_schedule = Schedule(
+        action=ScheduleActionStartWorkflow(
+            SWEEP_WORKFLOW_NAME,
+            None,
+            id=SWEEP_WORKFLOW_ID,
+            task_queue=settings.SESSION_REPLAY_TASK_QUEUE,
+            execution_timeout=SWEEP_EXECUTION_TIMEOUT,
+            retry_policy=common.RetryPolicy(maximum_attempts=1),
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=SWEEP_SCHEDULE_INTERVAL)]),
+        policy=SchedulePolicy(
+            # If the previous cycle is still running, skip this one — the next
+            # rotation slot covers any missed teams.
+            overlap=ScheduleOverlapPolicy.SKIP,
+            catchup_window=SWEEP_SCHEDULE_INTERVAL,
+        ),
+    )
+
+    if await a_schedule_exists(client, SWEEP_SCHEDULE_ID):
+        await a_update_schedule(client, SWEEP_SCHEDULE_ID, session_summarization_sweep_schedule)
+    else:
+        await a_create_schedule(
+            client,
+            SWEEP_SCHEDULE_ID,
+            session_summarization_sweep_schedule,
+            trigger_immediately=False,
+        )
+
+
 async def create_count_all_playlists_schedule(client: Client):
     """Create or update the schedule for the playlist counting workflow.
 
@@ -521,7 +565,7 @@ schedules = [
     create_generation_clustering_coordinator_schedule,
     create_eval_reports_schedule,
     create_count_trigger_schedule,
-    create_video_segment_clustering_coordinator_schedule,
+    create_session_summarization_sweep_schedule,
     create_ducklake_compaction_schedule,
     create_purge_deleted_recording_metadata_schedule,
     create_experiment_regular_metrics_schedules,

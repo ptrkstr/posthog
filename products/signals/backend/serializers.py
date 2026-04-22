@@ -1,14 +1,9 @@
 import json
 import logging
 
-from asgiref.sync import async_to_sync
 from rest_framework import serializers
-from temporalio.client import WorkflowExecutionStatus
-from temporalio.service import RPCError, RPCStatusCode
 
 from posthog.models import User
-from posthog.temporal.ai.video_segment_clustering.constants import clustering_workflow_id
-from posthog.temporal.common.client import sync_connect
 
 from .models import (
     AutonomyPriority,
@@ -50,38 +45,15 @@ class SignalSourceConfigSerializer(serializers.ModelSerializer):
 
     def get_status(self, obj: SignalSourceConfig) -> str | None:
         if obj.source_type == SignalSourceConfig.SourceType.SESSION_ANALYSIS_CLUSTER:
-            return self._get_clustering_status(obj)
+            # Session summarization runs continuously via the sweep workflow;
+            # there is no per-config workflow status to report.
+            return None
 
         mapping = _DATA_IMPORT_SOURCE_MAP.get((obj.source_product, obj.source_type))
         if mapping is None:
             return None
         ext_source_type, schema_name = mapping
         return self._get_data_import_status(obj.team_id, ext_source_type, schema_name)
-
-    def _get_clustering_status(self, obj: SignalSourceConfig) -> str | None:
-        workflow_id = clustering_workflow_id(obj.team_id, obj.id)
-        try:
-            client = sync_connect()
-            handle = client.get_workflow_handle(workflow_id)
-            desc = async_to_sync(handle.describe)()
-            status = desc.status
-            if status == WorkflowExecutionStatus.RUNNING:
-                return "running"
-            if status == WorkflowExecutionStatus.COMPLETED:
-                return "completed"
-            if status in (
-                WorkflowExecutionStatus.FAILED,
-                WorkflowExecutionStatus.TERMINATED,
-                WorkflowExecutionStatus.CANCELED,
-                WorkflowExecutionStatus.TIMED_OUT,
-            ):
-                return "failed"
-            return None
-        except RPCError as e:
-            if e.status == RPCStatusCode.NOT_FOUND:
-                return None
-            logger.warning("Failed to fetch clustering workflow status: %s", e)
-            return None
 
     def _get_data_import_status(self, team_id: int, ext_source_type: str, schema_name: str) -> str | None:
         from products.data_warehouse.backend.models.external_data_schema import ExternalDataSchema

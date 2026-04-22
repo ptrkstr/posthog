@@ -1,6 +1,10 @@
 from rest_framework import decorators, exceptions, viewsets
 from rest_framework_extensions.routers import NestedRegistryItem
 
+# Load-order workaround for latent circular imports in ee.hogai (between tools,
+# chat_agent, and core.agent_modes). Preloading posthog.temporal.ai pulls the AI
+# tree in first in a stable order.
+import posthog.temporal.ai  # noqa: F401
 from posthog.api import data_color_theme, hog_flow, hog_flow_template, metalytics, my_notifications, project
 from posthog.api.batch_imports import BatchImportViewSet
 from posthog.api.csp_reporting import CSPReportingViewSet

@@ -38,14 +38,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
-from temporalio.service import RPCError, RPCStatusCode
 
 from posthog.api.routing import TeamAndOrgViewSetMixin
 from posthog.auth import InternalAPIAuthentication, OAuthAccessTokenAuthentication, PersonalAPIKeyAuthentication
 from posthog.models import Team
 from posthog.permissions import APIScopePermission
-from posthog.temporal.ai.video_segment_clustering.constants import clustering_workflow_id
-from posthog.temporal.ai.video_segment_clustering.models import ClusteringWorkflowInputs
 from posthog.temporal.common.client import sync_connect
 
 from products.data_warehouse.backend.data_load.service import trigger_external_data_workflow
@@ -184,8 +181,8 @@ class SignalSourceConfigViewSet(TeamAndOrgViewSetMixin, viewsets.ModelViewSet):
                 {"source_product": "A configuration for this source product and type already exists for this team."}
             )
 
-        if instance.source_type == SignalSourceConfig.SourceType.SESSION_ANALYSIS_CLUSTER and instance.enabled:
-            self._trigger_initial_clustering(instance)
+        # SESSION_ANALYSIS_CLUSTER sources are picked up automatically by the
+        # continuous summarization sweep — nothing to trigger here.
 
         if (
             instance.source_product == SignalSourceConfig.SourceProduct.ERROR_TRACKING
@@ -211,23 +208,6 @@ class SignalSourceConfigViewSet(TeamAndOrgViewSetMixin, viewsets.ModelViewSet):
         except Exception:
             logger.exception(f"Failed to start error tracking backfill workflow for team {self.team_id}")
 
-    def _trigger_initial_clustering(self, config: SignalSourceConfig) -> None:
-        """Fire-and-forget the clustering workflow."""
-        try:
-            client = sync_connect()
-            async_to_sync(client.start_workflow)(  # type: ignore
-                "video-segment-clustering",  # type: ignore
-                ClusteringWorkflowInputs(team_id=self.team_id),  # type: ignore
-                id=clustering_workflow_id(self.team_id, config.id),
-                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-                task_queue=settings.VIDEO_EXPORT_TASK_QUEUE,
-                retry_policy=RetryPolicy(maximum_attempts=1),
-            )
-            logger.info(f"Started initial clustering workflow for team {self.team_id}")
-        except Exception:
-            logger.exception(f"Failed to start initial clustering workflow for team {self.team_id}")
-
     def perform_update(self, serializer):
         instance = cast(SignalSourceConfig, serializer.instance)
         was_enabled = instance.enabled
@@ -239,28 +219,9 @@ class SignalSourceConfigViewSet(TeamAndOrgViewSetMixin, viewsets.ModelViewSet):
             )
 
         if instance.enabled and not was_enabled:
-            if instance.source_type == SignalSourceConfig.SourceType.SESSION_ANALYSIS_CLUSTER:
-                self._trigger_initial_clustering(instance)
-            else:
+            if instance.source_type != SignalSourceConfig.SourceType.SESSION_ANALYSIS_CLUSTER:
                 self._trigger_data_import_sync(instance)
-        elif not instance.enabled and was_enabled:
-            if instance.source_type == SignalSourceConfig.SourceType.SESSION_ANALYSIS_CLUSTER:
-                self._cancel_clustering_workflow(instance)
-
-    def _cancel_clustering_workflow(self, config: SignalSourceConfig) -> None:
-        """Cancel the running clustering workflow for the team, if any."""
-        workflow_id = clustering_workflow_id(self.team_id, config.id)
-        try:
-            client = sync_connect()
-            handle = client.get_workflow_handle(workflow_id)
-            async_to_sync(handle.cancel)()
-            logger.info("Cancelled clustering workflow for team %s", self.team_id)
-        except RPCError as e:
-            if e.status == RPCStatusCode.NOT_FOUND:
-                return
-            logger.exception("Failed to cancel clustering workflow for team %s", self.team_id)
-        except Exception:
-            logger.exception("Failed to cancel clustering workflow for team %s", self.team_id)
+            # SESSION_ANALYSIS_CLUSTER is picked up automatically by the sweep.
 
     # Maps source_product to ExternalDataSourceType value for data import sources
     _DATA_IMPORT_SOURCE_TYPE_MAP: dict[str, str] = {
