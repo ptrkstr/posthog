@@ -651,9 +651,10 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
 
         event_uuid = request.data.get("event_uuid")
         action_id = request.data.get("action_id")
+        instance_id = request.data.get("instance_id")
 
-        if not event_uuid or not action_id:
-            return Response({"error": "event_uuid and action_id are required"}, status=400)
+        if not event_uuid or not action_id or not instance_id:
+            return Response({"error": "event_uuid, action_id, and instance_id are required"}, status=400)
 
         event_results = sync_execute(
             self.REPLAY_EVENT_SQL,
@@ -710,7 +711,7 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
                 "team_id": self.team_id,
                 "log_source": "hog_flow",
                 "log_source_id": str(hog_flow.id),
-                "instance_id": request.data.get("instance_id", ""),
+                "instance_id": instance_id,
                 "timestamp": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"),
                 "level": "info",
                 "message": f"[Replay] Queued replay for event {event_uuid} from action {action_id}. New invocation: {response_data.get('invocation_id', 'unknown')}",
