@@ -291,7 +291,7 @@ export const mcpStoreLogic = kea<mcpStoreLogicType>([
             (servers: MCPServerTemplateApi[], searchQuery: string, categoryFilter: string): MCPServerTemplateApi[] => {
                 const q = searchQuery.trim().toLowerCase()
                 return servers.filter((server) => {
-                    if (categoryFilter !== 'all' && (server.category ?? 'other') !== categoryFilter) {
+                    if (categoryFilter !== 'all' && (server.category ?? 'dev') !== categoryFilter) {
                         return false
                     }
                     if (!q) {

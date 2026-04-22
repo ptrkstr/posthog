@@ -17,9 +17,8 @@ APPROVAL_STATES = [
 ]
 
 # Catalog categories used by the marketplace UI to group templates. Pinned to a
-# finite choice list so the frontend can render predictable filter chips;
-# "other" is the safe default for newly-seeded templates until an operator
-# classifies them.
+# finite choice list so the frontend can render predictable filter chips. New
+# rows default to "dev" until they're reclassified in the admin.
 CATEGORY_CHOICES = [
     ("business", "Business Operations"),
     ("data", "Data & Analytics"),
