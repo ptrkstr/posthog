@@ -696,7 +696,7 @@ export class CdpApi {
             res.json({ status: 'queued', invocation_id: invocation.id })
         } catch (e) {
             logger.error('Error handling hogflow replay invocation', { error: e })
-            res.status(500).json({ error: [e.message] })
+            res.status(500).json({ error: e.message })
         }
     }
 

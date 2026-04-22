@@ -1581,6 +1581,13 @@ class TestHogFlowBlockedRuns(ClickhouseTestMixin, APIBaseTest):
             assert result["event_uuid"] is not None
             assert result["instance_id"] is not None
 
+    def test_blocked_runs_invalid_limit(self):
+        flow_id = self._create_flow()
+
+        response = self.client.get(f"/api/projects/{self.team.id}/hog_flows/{flow_id}/blocked_runs?limit=abc")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["error"] == "limit must be an integer"
+
     def test_blocked_runs_empty_when_no_blocked_logs(self):
         flow_id = self._create_flow()
 
@@ -1611,12 +1618,15 @@ class TestHogFlowBlockedRuns(ClickhouseTestMixin, APIBaseTest):
 
         flow_id = self._create_flow()
         event_uuid = uuid_mod.uuid4()
+        person_id = uuid_mod.uuid4()
         create_event(
             event_uuid=event_uuid,
             event="$pageview",
             team=self.team,
             distinct_id="user-1",
             properties={"url": "https://example.com"},
+            person_id=person_id,
+            person_properties={"email": "test@example.com"},
         )
 
         response = self.client.post(
@@ -1630,7 +1640,10 @@ class TestHogFlowBlockedRuns(ClickhouseTestMixin, APIBaseTest):
         mock_replay.assert_called_once()
         call_kwargs = mock_replay.call_args
         assert call_kwargs[1]["action_id"] == "action_1"
-        assert call_kwargs[1]["clickhouse_event"]["uuid"] == str(event_uuid)
+        ch_event = call_kwargs[1]["clickhouse_event"]
+        assert ch_event["uuid"] == str(event_uuid)
+        assert ch_event["person_id"] == str(person_id)
+        assert "person_properties" in ch_event
 
     def test_replay_blocked_run_missing_params(self):
         flow_id = self._create_flow()

@@ -564,7 +564,11 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
 
         hog_flow = self.get_object()
 
-        limit = int(request.query_params.get("limit", 100))
+        try:
+            limit = int(request.query_params.get("limit", 100))
+        except ValueError:
+            return Response({"error": "limit must be an integer"}, status=400)
+
         clickhouse_query = """
             SELECT instance_id, timestamp, message
             FROM log_entries
@@ -597,11 +601,30 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
 
         return Response({"results": blocked_runs})
 
+    REPLAY_EVENT_SQL = """
+        SELECT
+            uuid,
+            event,
+            properties,
+            timestamp,
+            team_id,
+            distinct_id,
+            elements_chain,
+            person_id,
+            person_properties,
+            group0_properties,
+            group1_properties,
+            group2_properties,
+            group3_properties,
+            group4_properties
+        FROM events
+        WHERE uuid = %(event_id)s AND team_id = %(team_id)s
+    """
+
     @action(detail=True, methods=["POST"], url_path="replay_blocked_run")
     def replay_blocked_run(self, request: Request, *args, **kwargs):
         """Replay a workflow run that was blocked by the dedup bug, starting from the blocked action."""
         from posthog.clickhouse.client.execute import sync_execute
-        from posthog.models.event.sql import SELECT_ONE_EVENT_SQL
 
         hog_flow = self.get_object()
 
@@ -611,21 +634,36 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
         if not event_uuid or not action_id:
             return Response({"error": "event_uuid and action_id are required"}, status=400)
 
-        # Look up the original event from ClickHouse
-        event_results = sync_execute(SELECT_ONE_EVENT_SQL, {"event_id": event_uuid, "team_id": self.team_id})
+        event_results = sync_execute(
+            self.REPLAY_EVENT_SQL,
+            {"event_id": event_uuid, "team_id": self.team_id},
+            with_column_types=True,
+        )
 
-        if not event_results:
+        rows, columns = event_results
+        if not rows:
             return Response({"error": f"Event {event_uuid} not found"}, status=404)
 
-        row = event_results[0]
+        col_names = [col[0] for col in columns]
+        row = dict(zip(col_names, rows[0]))
+
         clickhouse_event = {
-            "uuid": str(row[0]),
-            "event": row[1],
-            "properties": row[2],
-            "timestamp": row[3].isoformat() if hasattr(row[3], "isoformat") else str(row[3]),
-            "team_id": row[4],
-            "distinct_id": row[5],
-            "elements_chain": row[6] or "",
+            "uuid": str(row["uuid"]),
+            "event": row["event"],
+            "properties": row["properties"],
+            "timestamp": row["timestamp"].isoformat()
+            if hasattr(row["timestamp"], "isoformat")
+            else str(row["timestamp"]),
+            "team_id": row["team_id"],
+            "distinct_id": row["distinct_id"],
+            "elements_chain": row["elements_chain"] or "",
+            "person_id": str(row["person_id"]) if row.get("person_id") else None,
+            "person_properties": row.get("person_properties", ""),
+            "group0_properties": row.get("group0_properties", ""),
+            "group1_properties": row.get("group1_properties", ""),
+            "group2_properties": row.get("group2_properties", ""),
+            "group3_properties": row.get("group3_properties", ""),
+            "group4_properties": row.get("group4_properties", ""),
         }
 
         res = replay_hog_flow_invocation(
