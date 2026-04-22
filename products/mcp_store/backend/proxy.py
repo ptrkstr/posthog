@@ -19,11 +19,13 @@ logger = structlog.get_logger(__name__)
 UPSTREAM_TIMEOUT = 180
 MAX_PROXY_BODY_SIZE = 1_048_576  # 1 MB
 
-# JSON-RPC error codes used by per-tool approval enforcement. -32001 is in the
-# implementation-defined server-error range (-32000..-32099); we deliberately
-# use distinct codes so clients can tell "needs approval" apart from "disabled".
+# JSON-RPC error codes used by per-tool approval enforcement. -32000..-32099 is
+# the implementation-defined server-error range; we deliberately use distinct
+# codes so clients can tell "needs approval" apart from "disabled" apart from
+# the batch-level rejection, which is not tied to any individual item.
 TOOL_NEEDS_APPROVAL_CODE = -32001
 TOOL_DISABLED_CODE = -32002
+BATCH_REJECTED_CODE = -32000
 METHOD_NOT_FOUND_CODE = -32601
 
 
@@ -191,14 +193,18 @@ def enforce_tool_approval(
         # Mixed batches (some blocked, some passthrough) can't be safely split
         # without reshuffling responses. Reject the whole batch so clients retry
         # individual calls — this matches the spec's guidance to keep batches atomic.
+        # Use a batch-level code rather than TOOL_NEEDS_APPROVAL_CODE: passthrough
+        # items like tools/list have no per-item approval concept, so signaling
+        # "approval needed" on them would mislead client retry logic.
         if any_blocked and any_passthrough:
             return HttpResponse(
                 json.dumps(
                     [
                         _jsonrpc_error(
                             (item.get("id") if isinstance(item, dict) else None),
-                            TOOL_NEEDS_APPROVAL_CODE,
-                            "Batch contains tool calls that require approval; send them individually",
+                            BATCH_REJECTED_CODE,
+                            "Batch rejected: it contains a tool call that requires approval or is disabled; "
+                            "send items individually",
                         )
                         for item in data
                     ]

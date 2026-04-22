@@ -582,8 +582,8 @@ class TestMCPProxyToolApproval(ClickhouseTestMixin, APIBaseTest, QueryMatchingTe
         mock_client_cls.assert_not_called()
 
     @patch("products.mcp_store.backend.proxy.httpx.Client")
-    def test_mixed_batch_rejects_whole_request(self, mock_client_cls):
-        """Batches that mix approved + needs-approval must be rejected atomically."""
+    def test_mixed_batch_rejects_whole_request_with_batch_code(self, mock_client_cls):
+        """Mixed batches are rejected atomically with a batch-level code, not a per-item code."""
         installation = self._installation()
         self._tool(installation, "approved-tool", "approved")
         self._tool(installation, "unapproved-tool", "needs_approval")
@@ -599,9 +599,33 @@ class TestMCPProxyToolApproval(ClickhouseTestMixin, APIBaseTest, QueryMatchingTe
 
         body = response.json()
         assert isinstance(body, list)
-        # Every item rejected; upstream never called.
+        # Every item gets the batch-level code; the per-item -32001/-32002 codes
+        # would wrongly imply the siblings themselves need approval or are disabled.
         for entry in body:
-            assert entry["error"]["code"] == -32001
+            assert entry["error"]["code"] == -32000
+        mock_client_cls.assert_not_called()
+
+    @patch("products.mcp_store.backend.proxy.httpx.Client")
+    def test_mixed_batch_with_tools_list_sibling_uses_batch_code(self, mock_client_cls):
+        """A passthrough sibling like tools/list must not get TOOL_NEEDS_APPROVAL_CODE."""
+        installation = self._installation()
+        self._tool(installation, "unapproved-tool", "needs_approval")
+
+        response = self.client.post(
+            self._proxy_url(installation.id),
+            data=[
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "unapproved-tool"}},
+            ],
+            format="json",
+        )
+
+        body = response.json()
+        assert isinstance(body, list)
+        assert [entry["error"]["code"] for entry in body] == [-32000, -32000]
+        # The tools/list sibling specifically must not inherit the approval code.
+        tools_list_entry = next(e for e in body if e["id"] == 1)
+        assert tools_list_entry["error"]["code"] != -32001
         mock_client_cls.assert_not_called()
 
 
