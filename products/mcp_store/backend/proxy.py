@@ -117,15 +117,19 @@ def _jsonrpc_error(request_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
-def _evaluate_tool_call(installation: MCPServerInstallation, item: dict[str, Any]) -> dict[str, Any] | None:
+def _is_tools_call(item: Any) -> bool:
+    return isinstance(item, dict) and item.get("method") == "tools/call"
+
+
+def _evaluate_tool_call(
+    tools_by_name: dict[str, MCPServerInstallationTool], item: dict[str, Any]
+) -> dict[str, Any] | None:
     """Check a single JSON-RPC item against the installation's tool approval state.
 
     Returns a JSON-RPC error object to send back (short-circuiting the upstream
     call), or ``None`` to let the call pass through.
     """
-    if not isinstance(item, dict):
-        return None
-    if item.get("method") != "tools/call":
+    if not _is_tools_call(item):
         return None
 
     params = item.get("params") or {}
@@ -135,9 +139,8 @@ def _evaluate_tool_call(installation: MCPServerInstallation, item: dict[str, Any
     if not tool_name or not isinstance(tool_name, str):
         return _jsonrpc_error(request_id, METHOD_NOT_FOUND_CODE, "tools/call missing 'name' parameter")
 
-    try:
-        tool = MCPServerInstallationTool.objects.get(installation=installation, tool_name=tool_name)
-    except MCPServerInstallationTool.DoesNotExist:
+    tool = tools_by_name.get(tool_name)
+    if tool is None:
         return _jsonrpc_error(
             request_id,
             METHOD_NOT_FOUND_CODE,
@@ -180,11 +183,15 @@ def enforce_tool_approval(
     without hitting the upstream server.
     """
     if isinstance(data, list):
+        if not any(_is_tools_call(item) for item in data):
+            return None
+        # Pre-fetch the installation's tools once to avoid N queries on batched tools/call.
+        tools_by_name = {t.tool_name: t for t in installation.tools.all()}
         responses: list[dict[str, Any]] = []
         any_blocked = False
         any_passthrough = False
         for item in data:
-            blocked = _evaluate_tool_call(installation, item)
+            blocked = _evaluate_tool_call(tools_by_name, item)
             if blocked is not None:
                 responses.append(blocked)
                 any_blocked = True
@@ -216,7 +223,10 @@ def enforce_tool_approval(
             return HttpResponse(json.dumps(responses), content_type="application/json", status=200)
         return None
 
-    blocked = _evaluate_tool_call(installation, data) if isinstance(data, dict) else None
+    if not _is_tools_call(data):
+        return None
+    tools_by_name = {t.tool_name: t for t in installation.tools.all()}
+    blocked = _evaluate_tool_call(tools_by_name, data)
     if blocked is None:
         return None
     return HttpResponse(json.dumps(blocked), content_type="application/json", status=200)
