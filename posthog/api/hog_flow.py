@@ -39,7 +39,11 @@ from posthog.models.feature_flag.user_blast_radius import (
 )
 from posthog.models.hog_flow.hog_flow import BILLABLE_ACTION_TYPES, HogFlow
 from posthog.models.hog_function_template import HogFunctionTemplate
-from posthog.plugins.plugin_server_api import create_hog_flow_invocation_test, create_hog_flow_scheduled_invocation
+from posthog.plugins.plugin_server_api import (
+    create_hog_flow_invocation_test,
+    create_hog_flow_scheduled_invocation,
+    replay_hog_flow_invocation,
+)
 
 from products.workflows.backend.models.hog_flow_batch_job import HogFlowBatchJob
 from products.workflows.backend.models.hog_flow_schedule import SCHEDULED_TRIGGER_TYPES, HogFlowSchedule
@@ -550,6 +554,89 @@ class HogFlowViewSet(TeamAndOrgViewSetMixin, LogEntryMixin, AppMetricsMixin, vie
 
         if res.status_code != 200:
             return Response({"status": "error", "message": res.json()["error"]}, status=res.status_code)
+
+        return Response(res.json())
+
+    @action(detail=True, methods=["GET"], url_path="blocked_runs")
+    def blocked_runs(self, request: Request, *args, **kwargs):
+        """List workflow runs that were blocked by the dedup bug."""
+        from posthog.clickhouse.client.execute import sync_execute
+
+        hog_flow = self.get_object()
+
+        limit = int(request.query_params.get("limit", 100))
+        clickhouse_query = """
+            SELECT instance_id, timestamp, message
+            FROM log_entries
+            WHERE team_id = %(team_id)s
+              AND log_source = 'hog_flow'
+              AND log_source_id = %(log_source_id)s
+              AND positionCaseInsensitiveUTF8(message, 'duplicate execution detected') > 0
+              AND timestamp >= toDate(NOW() - INTERVAL 30 DAY)
+            ORDER BY timestamp DESC
+            LIMIT %(limit)s
+        """
+        results = sync_execute(
+            clickhouse_query,
+            {"team_id": self.team_id, "log_source_id": str(hog_flow.id), "limit": limit},
+        )
+
+        blocked_runs = []
+        for instance_id, timestamp, message in results:
+            action_match = re.search(r"\[Action:([a-zA-Z0-9_-]+)\]", message)
+            event_match = re.search(r"for event ([a-f0-9-]{36})", message)
+            blocked_runs.append(
+                {
+                    "instance_id": instance_id,
+                    "timestamp": timestamp.isoformat() if hasattr(timestamp, "isoformat") else str(timestamp),
+                    "action_id": action_match.group(1) if action_match else None,
+                    "event_uuid": event_match.group(1) if event_match else None,
+                    "message": message,
+                }
+            )
+
+        return Response({"results": blocked_runs})
+
+    @action(detail=True, methods=["POST"], url_path="replay_blocked_run")
+    def replay_blocked_run(self, request: Request, *args, **kwargs):
+        """Replay a workflow run that was blocked by the dedup bug, starting from the blocked action."""
+        from posthog.clickhouse.client.execute import sync_execute
+        from posthog.models.event.sql import SELECT_ONE_EVENT_SQL
+
+        hog_flow = self.get_object()
+
+        event_uuid = request.data.get("event_uuid")
+        action_id = request.data.get("action_id")
+
+        if not event_uuid or not action_id:
+            return Response({"error": "event_uuid and action_id are required"}, status=400)
+
+        # Look up the original event from ClickHouse
+        event_results = sync_execute(SELECT_ONE_EVENT_SQL, {"event_id": event_uuid, "team_id": self.team_id})
+
+        if not event_results:
+            return Response({"error": f"Event {event_uuid} not found"}, status=404)
+
+        row = event_results[0]
+        clickhouse_event = {
+            "uuid": str(row[0]),
+            "event": row[1],
+            "properties": row[2],
+            "timestamp": row[3].isoformat() if hasattr(row[3], "isoformat") else str(row[3]),
+            "team_id": row[4],
+            "distinct_id": row[5],
+            "elements_chain": row[6] or "",
+        }
+
+        res = replay_hog_flow_invocation(
+            team_id=self.team_id,
+            hog_flow_id=str(hog_flow.id),
+            clickhouse_event=clickhouse_event,
+            action_id=action_id,
+        )
+
+        if res.status_code != 200:
+            return Response({"status": "error", "message": res.json().get("error")}, status=res.status_code)
 
         return Response(res.json())
 

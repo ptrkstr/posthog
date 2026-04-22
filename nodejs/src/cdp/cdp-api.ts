@@ -196,6 +196,10 @@ export class CdpApi {
             '/api/projects/:team_id/hog_flows/:id/batch_invocations/:parent_run_id',
             asyncHandler(this.postHogFlowBatchInvocation)
         )
+        router.post(
+            '/api/projects/:team_id/hog_flows/:id/replay_invocation',
+            asyncHandler(this.postHogflowReplayInvocation)
+        )
         router.get('/api/projects/:team_id/hog_functions/:id/status', asyncHandler(this.getFunctionStatus()))
         router.patch('/api/projects/:team_id/hog_functions/:id/status', asyncHandler(this.patchFunctionStatus()))
         router.get('/api/hog_functions/states', asyncHandler(this.getFunctionStates()))
@@ -624,6 +628,74 @@ export class CdpApi {
             res.json({ status: 'queued', invocation_id: invocation.id })
         } catch (e) {
             logger.error('Error handling hogflow scheduled invocation', { error: e })
+            res.status(500).json({ error: [e.message] })
+        }
+    }
+
+    private postHogflowReplayInvocation = async (req: ModifiedRequest, res: express.Response): Promise<any> => {
+        try {
+            const { id, team_id } = req.params
+            const { clickhouse_event, action_id } = req.body
+
+            if (!clickhouse_event || !action_id) {
+                return res.status(400).json({ error: 'Missing clickhouse_event or action_id' })
+            }
+
+            logger.info('⚡️', 'Received hogflow replay invocation', { id, team_id, action_id })
+
+            const team = await this.deps.teamManager.getTeam(parseInt(team_id)).catch(() => null)
+            if (!team) {
+                return res.status(404).json({ error: 'Team not found' })
+            }
+
+            const hogFlow = await this.hogFlowManager.getHogFlow(id)
+            if (!hogFlow || hogFlow.team_id !== team.id) {
+                return res.status(404).json({ error: 'Workflow not found' })
+            }
+
+            // Validate the action_id exists in the current workflow definition
+            const actionExists = hogFlow.actions?.some((a: any) => a.id === action_id)
+            if (!actionExists) {
+                return res.status(400).json({
+                    error: `Action ${action_id} not found in the current workflow definition. The workflow may have been modified since the original run.`,
+                })
+            }
+
+            const globals = convertToHogFunctionInvocationGlobals(
+                clickhouse_event,
+                team,
+                this.config.SITE_URL ?? 'http://localhost:8000'
+            )
+
+            const triggerGlobals: HogFunctionInvocationGlobals = {
+                ...globals,
+                project: {
+                    id: team.id,
+                    name: team.name,
+                    url: `${this.config.SITE_URL ?? 'http://localhost:8000'}/project/${team.id}`,
+                },
+            }
+
+            const filterGlobals = convertToHogFunctionFilterGlobal({
+                event: globals.event,
+                person: globals.person,
+                groups: globals.groups,
+                variables: {},
+            })
+
+            const invocation = createHogFlowInvocation(triggerGlobals, hogFlow, filterGlobals)
+
+            // Start from the blocked action, not from the trigger
+            invocation.state.currentAction = {
+                id: action_id,
+                startedAtTimestamp: Date.now(),
+            }
+
+            await this.cyclotronJobQueue.queueInvocations([invocation])
+
+            res.json({ status: 'queued', invocation_id: invocation.id })
+        } catch (e) {
+            logger.error('Error handling hogflow replay invocation', { error: e })
             res.status(500).json({ error: [e.message] })
         }
     }

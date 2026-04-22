@@ -97,6 +97,17 @@ def create_hog_flow_scheduled_invocation(
     )
 
 
+def replay_hog_flow_invocation(
+    team_id: int, hog_flow_id: str, clickhouse_event: dict, action_id: str
+) -> requests.Response:
+    logger.info(f"Replaying blocked hog flow invocation for hog flow {hog_flow_id} from action {action_id}")
+    return internal_requests.post(
+        CDP_API_URL + f"/api/projects/{team_id}/hog_flows/{hog_flow_id}/replay_invocation",
+        json={"clickhouse_event": clickhouse_event, "action_id": action_id},
+        headers=get_internal_api_headers(),
+    )
+
+
 def get_hog_function_status(team_id: int, hog_function_id: UUIDT) -> requests.Response:
     return internal_requests.get(
         CDP_API_URL + f"/api/projects/{team_id}/hog_functions/{hog_function_id}/status",
